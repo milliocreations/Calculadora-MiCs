@@ -45,12 +45,14 @@ import java.util.Locale
 import kotlin.math.*
 import kotlin.time.Duration.Companion.milliseconds
 
+// Tipografía de la app: Plus Jakarta Sans.
 private val PlusJakartaSans = FontFamily(
     Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
     Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
     Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold)
 )
 
+// Foto del estado de la calculadora, para poder deshacer el último paso.
 private data class CalcSnapshot(
     val display: String,
     val expression: String,
@@ -66,6 +68,7 @@ private data class CalcSnapshot(
     val hasMemory: Boolean
 )
 
+// Colores que usa la calculadora en modo claro y oscuro.
 private data class CalculatorPalette(
     val background: Color,
     val surface: Color,
@@ -79,6 +82,7 @@ private data class CalculatorPalette(
     val border: Color
 )
 
+// Punto de entrada: esto es lo primero que se abre al tocar el icono de la app.
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,30 +90,37 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// Parte principal: guarda los datos de la calculadora y decide qué pantalla se ve.
 @Composable
 fun MiCsCalculator() {
     val context = LocalContext.current
+    // Ajustes guardados en el móvil: tema, historial, memoria, etc.
     val prefs = remember { context.getSharedPreferences("mics_preferences", android.content.Context.MODE_PRIVATE) }
+    // Número grande que se ve en pantalla y operación que se está escribiendo.
     var display by remember { mutableStateOf("0") }
     var expression by remember { mutableStateOf("") }
     var previousValue by remember { mutableStateOf<Double?>(null) }
     var operation by remember { mutableStateOf<String?>(null) }
     var newNumber by remember { mutableStateOf(true) }
+    // Opciones de cálculo: grados/radianes, modo científico, paréntesis, etc.
     var degrees by remember { mutableStateOf(prefs.getBoolean("degrees", true)) }
     var inverse by remember { mutableStateOf(false) }
     var expMode by remember { mutableStateOf(false) }
     var expBase by remember { mutableStateOf<Double?>(null) }
     var parenthesisMode by remember { mutableStateOf(false) }
     var scientificNotation by remember { mutableStateOf(false) }
+    // Número guardado con las teclas de memoria (MS, M+, M−, MR, MC).
     var memoryValue by remember { mutableDoubleStateOf(Double.fromBits(prefs.getLong("memory_value_bits", 0.0.toBits()))) }
     var hasMemory by remember { mutableStateOf(prefs.getBoolean("has_memory", false)) }
     var pressedKey by remember { mutableStateOf<String?>(null) }
     var selectedOperationKey by remember { mutableStateOf<String?>(null) }
+    // Pantalla visible ahora: calculadora, historial o ajustes.
     var screen by remember { mutableStateOf("calculator") }
     var menuOpen by remember { mutableStateOf(false) }
     var appearance by remember { mutableStateOf(prefs.getString("appearance", "system") ?: "system") }
     // New preference key: an older saved scientific_mode=true must not force scientific mode at startup.
     var scientificMode by remember { mutableStateOf(prefs.getBoolean("calculator_scientific_mode", false)) }
+    // Historial recuperado al abrir la app. Se guardan los últimos 100 cálculos.
     val history = remember {
         mutableStateListOf<String>().apply {
             addAll(prefs.getString("history_entries", "").orEmpty().split("\n").filter { it.isNotBlank() }.take(100))
@@ -117,12 +128,14 @@ fun MiCsCalculator() {
     }
     val undoStack = remember { mutableStateListOf<CalcSnapshot>() }
 
+    // Botón Atrás del móvil: cierra el menú o vuelve a la calculadora.
     // El botón Atrás del sistema cierra primero el menú y, desde otras pantallas,
     // vuelve a la calculadora en lugar de dejar la pantalla sin respuesta.
     BackHandler(enabled = menuOpen || screen != "calculator") {
         if (menuOpen) menuOpen = false else screen = "calculator"
     }
 
+    // Decide si toca modo claro u oscuro, según el ajuste elegido.
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     val dark = when (appearance) {
         "dark" -> true
@@ -131,10 +144,12 @@ fun MiCsCalculator() {
     }
     val palette = remember(dark) { createPalette(Color(0xFF356FF0), dark) }
 
+    // Cada vez que cambia el historial, se guarda en el móvil.
     LaunchedEffect(history.toList()) {
         prefs.edit { putString("history_entries", history.take(100).joinToString("\n")) }
     }
 
+    // Cada vez que cambia la memoria, se guarda en el móvil.
     LaunchedEffect(memoryValue, hasMemory) {
         prefs.edit {
             putLong("memory_value_bits", memoryValue.toBits())
@@ -142,6 +157,7 @@ fun MiCsCalculator() {
         }
     }
 
+    // Quita el efecto visual de la tecla pulsada tras un instante.
     LaunchedEffect(pressedKey) {
         if (pressedKey != null) {
             delay(150.milliseconds)
@@ -149,6 +165,7 @@ fun MiCsCalculator() {
         }
     }
 
+    // Deja el resultado bonito para enseñarlo: sin ceros de más y con coma decimal.
     fun formatNumber(number: Double): String {
         if (number.isNaN() || number.isInfinite()) return "Error"
         return if (number % 1.0 == 0.0 && abs(number) < 1.0e15) {
@@ -158,27 +175,33 @@ fun MiCsCalculator() {
         }
     }
 
+    // Convierte el número de la pantalla en un número con el que se puede calcular.
     fun currentNumber(): Double = display.replace(',', '.').toDoubleOrNull() ?: 0.0
 
+    // Guarda cómo estaba la calculadora antes de tocar una tecla.
     fun snapshot() = CalcSnapshot(display, expression, previousValue, operation, newNumber,
         degrees, inverse, expMode, expBase, parenthesisMode, memoryValue, hasMemory)
 
+    // Añade ese estado anterior a la lista de deshacer (máximo 40 pasos).
     fun rememberUndo() {
         undoStack.add(snapshot())
         if (undoStack.size > 40) undoStack.removeAt(0)
     }
 
+    // Lo que pasa al tocar una tecla: guarda el paso anterior y hace la acción.
     fun tap(key: String, action: () -> Unit) {
         rememberUndo()
         pressedKey = key
         action()
     }
 
+    // Añade un cálculo al historial y borra los más viejos si hay más de 100.
     fun addHistory(entry: String) {
         history.add(0, entry)
         while (history.size > 100) history.removeAt(history.lastIndex)
     }
 
+    // Tecla igual (=): resuelve la operación y la apunta en el historial.
     fun calculate() {
         if (parenthesisMode) {
             val result = runCatching { CalculatorExpressionParser(expression).parse() }.getOrElse { Double.NaN }
@@ -226,6 +249,7 @@ fun MiCsCalculator() {
         selectedOperationKey = null
     }
 
+    // Teclas de números del 0 al 9.
     fun pressNumber(number: String) {
         if (parenthesisMode) {
             if (newNumber || display == "0" || display == "Error" || display == "(") {
@@ -248,6 +272,7 @@ fun MiCsCalculator() {
         }
     }
 
+    // Tecla de la coma decimal.
     fun pressDecimal() {
         if (parenthesisMode) {
             if (newNumber || display == "0" || display == "(" || display == "Error") {
@@ -268,6 +293,7 @@ fun MiCsCalculator() {
         } else if (!display.contains(',')) display += ","
     }
 
+    // Tecla de borrar el último dígito o símbolo.
     fun pressBackspace() {
         if (parenthesisMode && expression.isNotEmpty()) {
             expression = expression.dropLast(1)
@@ -282,6 +308,7 @@ fun MiCsCalculator() {
         newNumber = false
     }
 
+    // Teclas +, −, ×, ÷, resto y potencia.
     fun pressOperation(op: String) {
         if (parenthesisMode) {
             if (expression.lastOrNull()?.let { it.isDigit() || it == ',' || it == ')' } == true || (op == "-" && expression.endsWith("("))) {
@@ -303,6 +330,7 @@ fun MiCsCalculator() {
         newNumber = true
     }
 
+    // Teclas de abrir y cerrar paréntesis.
     fun pressParenthesis(opening: Boolean) {
         if (opening) {
             if (!parenthesisMode) {
@@ -339,6 +367,7 @@ fun MiCsCalculator() {
         }
     }
 
+    // Tecla EXP: números muy grandes o muy pequeños, tipo 3 × 10^8.
     fun pressExp() {
         expBase = currentNumber()
         expMode = true
@@ -348,6 +377,7 @@ fun MiCsCalculator() {
         selectedOperationKey = "EXP"
     }
 
+    // Funciones científicas: seno, coseno, logaritmos, raíz, factorial, etc.
     fun scientific(type: String) {
         val number = currentNumber()
         val wasInverse = inverse
@@ -382,6 +412,7 @@ fun MiCsCalculator() {
         if (type in listOf("sin", "cos", "tan", "ln", "log")) inverse = false
     }
 
+    // Deshace el último paso y vuelve a como estaba antes.
     fun doUndo() {
         if (undoStack.isNotEmpty()) {
             val s = undoStack.removeAt(undoStack.lastIndex)
@@ -394,11 +425,13 @@ fun MiCsCalculator() {
         }
     }
 
+    // Cambia el tema (claro, oscuro o sistema) y lo guarda.
     fun chooseAppearance(value: String) {
         appearance = value
         prefs.edit { putString("appearance", value) }
     }
 
+    // Abre el correo u otra app para enviar comentarios sobre la calculadora.
     fun sendFeedback() {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -408,6 +441,7 @@ fun MiCsCalculator() {
         context.startActivity(Intent.createChooser(intent, "Enviar comentarios"))
     }
 
+    // Abre la ficha de la app en Google Play para valorarla.
     fun rateApp() {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, "market://details?id=${context.packageName}".toUri()))
@@ -422,6 +456,7 @@ fun MiCsCalculator() {
                 val large = maxWidth >= 600.dp
                 val sideWidth = maxWidth * if (large) 0.48f else 0.78f
 
+                // Según la pantalla elegida, se muestra una u otra.
                 when (screen) {
                     "calculator" -> CalculatorScreen(
                         display = display, expression = expression, palette = palette, dark = dark, large = large,
@@ -545,6 +580,7 @@ fun MiCsCalculator() {
     }
 }
 
+// Pantalla de la calculadora: pantalla de números y todas las teclas.
 @Composable
 private fun CalculatorScreen(
     display: String, expression: String, palette: CalculatorPalette, dark: Boolean, large: Boolean, maxHeight: androidx.compose.ui.unit.Dp,
@@ -711,6 +747,7 @@ private fun CalculatorScreen(
     }
 }
 
+// Pantalla del historial: lista de cálculos anteriores y botón para borrarla.
 @Composable
 private fun HistoryScreen(palette: CalculatorPalette, history: List<String>, onBack: () -> Unit, onClear: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -726,6 +763,7 @@ private fun HistoryScreen(palette: CalculatorPalette, history: List<String>, onB
     }
 }
 
+// Pantalla de ajustes: tema, modo científico, información de la app, etc.
 @Composable
 private fun SettingsScreen(
     palette: CalculatorPalette,
@@ -831,6 +869,7 @@ private fun SettingsScreen(
     }
 }
 
+// Pantalla simple de información, reutilizada para varias opciones de ajustes.
 @Composable
 private fun InfoScreen(palette: CalculatorPalette, title: String, heading: String, version: String, description: String, onBack: () -> Unit, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -846,6 +885,7 @@ private fun InfoScreen(palette: CalculatorPalette, title: String, heading: Strin
     }
 }
 
+// Barra superior de las pantallas secundarias, con título y botón de volver.
 @Composable
 private fun Header(palette: CalculatorPalette, title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -856,6 +896,7 @@ private fun Header(palette: CalculatorPalette, title: String, onBack: () -> Unit
     }
 }
 
+// Flechita que indica si una opción de ajustes está abierta o cerrada.
 @Composable
 private fun FlatChevron(expanded: Boolean, color: Color) {
     androidx.compose.foundation.Canvas(Modifier.size(width = 18.dp, height = 10.dp)) {
@@ -872,11 +913,13 @@ private fun FlatChevron(expanded: Boolean, color: Color) {
     }
 }
 
+// Lee la versión de la app (por ejemplo, 1.2) para mostrarla en ajustes.
 private fun appVersion(context: android.content.Context): String = try {
     @Suppress("DEPRECATION")
     context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
 } catch (_: Exception) { "1.0" }
 
+// Crea los colores de la calculadora a partir del azul MiCs.
 private fun createPalette(accent: Color, dark: Boolean): CalculatorPalette {
     val bg = if (dark) Color(0xFF020C24) else Color(0xFFEDF3FF)
     val surface = if (dark) Color(0xFF06132F) else Color(0xFFF9F9F9)
@@ -890,6 +933,7 @@ private fun createPalette(accent: Color, dark: Boolean): CalculatorPalette {
     return CalculatorPalette(bg, surface, text, secondary, number, operator, scientific, finalAccent, active, if (dark) Color(0xFF18305D) else Color(0xFFD4E0F5))
 }
 
+// Mezcla dos colores para obtener tonos suaves de fondo y botones.
 private fun mix(foreground: Color, background: Color, amount: Float): Color = Color(
     red = foreground.red * (1f - amount) + background.red * amount,
     green = foreground.green * (1f - amount) + background.green * amount,

@@ -193,8 +193,8 @@ fun MiCsCalculator() {
     var expBase by remember { mutableStateOf<Double?>(null) }
     var parenthesisMode by remember { mutableStateOf(false) }
     var scientificNotation by remember { mutableStateOf(false) }
-    var memoryValue by remember { mutableDoubleStateOf(0.0) }
-    var hasMemory by remember { mutableStateOf(false) }
+    var memoryValue by remember { mutableDoubleStateOf(Double.fromBits(prefs.getLong("memory_value_bits", 0.0.toBits()))) }
+    var hasMemory by remember { mutableStateOf(prefs.getBoolean("has_memory", false)) }
     var pressedKey by remember { mutableStateOf<String?>(null) }
     var selectedOperationKey by remember { mutableStateOf<String?>(null) }
     var screen by remember { mutableStateOf("calculator") }
@@ -202,7 +202,11 @@ fun MiCsCalculator() {
     var appearance by remember { mutableStateOf(prefs.getString("appearance", "system") ?: "system") }
     // New preference key: an older saved scientific_mode=true must not force scientific mode at startup.
     var scientificMode by remember { mutableStateOf(prefs.getBoolean("calculator_scientific_mode", false)) }
-    val history = remember { mutableStateListOf<String>() }
+    val history = remember {
+        mutableStateListOf<String>().apply {
+            addAll(prefs.getString("history_entries", "").orEmpty().split("\n").filter { it.isNotBlank() }.take(100))
+        }
+    }
     val undoStack = remember { mutableStateListOf<CalcSnapshot>() }
 
     // El botón Atrás del sistema cierra primero el menú y, desde otras pantallas,
@@ -218,6 +222,17 @@ fun MiCsCalculator() {
         else -> systemDark
     }
     val palette = remember(dark) { createPalette(Color(0xFF356FF0), dark) }
+
+    LaunchedEffect(history.toList()) {
+        prefs.edit { putString("history_entries", history.take(100).joinToString("\n")) }
+    }
+
+    LaunchedEffect(memoryValue, hasMemory) {
+        prefs.edit {
+            putLong("memory_value_bits", memoryValue.toBits())
+            putBoolean("has_memory", hasMemory)
+        }
+    }
 
     LaunchedEffect(pressedKey) {
         if (pressedKey != null) {
@@ -251,12 +266,17 @@ fun MiCsCalculator() {
         action()
     }
 
+    fun addHistory(entry: String) {
+        history.add(0, entry)
+        while (history.size > 100) history.removeAt(history.lastIndex)
+    }
+
     fun calculate() {
         if (parenthesisMode) {
             val result = runCatching { CalculatorExpressionParser(expression).parse() }.getOrElse { Double.NaN }
             expression = "$expression ="
             display = formatNumber(result)
-            history.add(0, "$expression $display")
+            addHistory("$expression $display")
             parenthesisMode = false
             previousValue = null
             operation = null
@@ -269,7 +289,7 @@ fun MiCsCalculator() {
             val base = expBase ?: 0.0
             display = formatNumber(base * 10.0.pow(exponent))
             expression = "${formatNumber(base)} \u00D7 10^${formatNumber(exponent)} ="
-            history.add(0, "$expression $display")
+            addHistory("$expression $display")
             expMode = false
             expBase = null
             newNumber = true
@@ -291,7 +311,7 @@ fun MiCsCalculator() {
         val symbol = if (op == "-") "−" else op.orEmpty()
         expression = "${formatNumber(first)} $symbol ${formatNumber(second)} ="
         display = formatNumber(result)
-        history.add(0, "$expression $display")
+        addHistory("$expression $display")
         previousValue = null
         operation = null
         newNumber = true
@@ -449,7 +469,7 @@ fun MiCsCalculator() {
         }
         expression = "$label(${formatNumber(number)}) ="
         display = formatNumber(result)
-        history.add(0, "$expression $display")
+        addHistory("$expression $display")
         newNumber = true
         if (type in listOf("sin", "cos", "tan", "ln", "log")) inverse = false
     }
